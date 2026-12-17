@@ -1,0 +1,50 @@
+name: Emailbox Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, emailbox-windows]
+    paths: ['mcp/emailbox/**', '.github/workflows/emailbox-windows.yml']
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mcp/emailbox
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test and build offline installer
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install uv==0.13.17
+          if ($LASTEXITCODE) { exit 1 }
+          $env:MAKENSIS = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          if (!(Test-Path $env:MAKENSIS)) { choco install nsis -y --no-progress }
+          python windows/build.py
+          if ($LASTEXITCODE) { exit 1 }
+          $env:PYTHONUTF8 = '1'
+          .\runtime\python.exe -B -m unittest -v
+      - name: Install and test with synthetic credentials
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CODEX_HOME = Join-Path $env:RUNNER_TEMP 'emailbox-check'
+          $dir = Join-Path $env:LOCALAPPDATA 'SupAnchor\Emailbox'
+          $installer = Get-Item .\Emailbox-Setup-*.exe
+          if ((Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru).ExitCode) { exit 1 }
+          & "$dir\runtime\python.exe" -I -B -X utf8 windows/smoke.py
+          if ($LASTEXITCODE) { exit 1 }
+          if ((Start-Process "$dir\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru).ExitCode) { exit 1 }
+          if (Test-Path "$dir\runtime\python.exe") { throw 'Uninstall failed' }
+          if (Select-String -Path "$env:CODEX_HOME\config.toml" -SimpleMatch 'emailbox' -Quiet) { throw 'Config not removed' }
+          Get-FileHash $installer.FullName -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Emailbox-Windows-x64
+          path: mcp/emailbox/Emailbox-Setup-*.exe
+          if-no-files-found: error

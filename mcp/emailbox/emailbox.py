@@ -25,7 +25,10 @@ def vault():
         from keyring.backends.Windows import WinVaultKeyring as Keyring
     else:
         raise RuntimeError("Only Windows and macOS are supported")
-    return Keyring()
+    backend = Keyring()
+    if sys.platform == "win32":
+        backend.persist = "local machine"
+    return backend
 
 
 def account():
