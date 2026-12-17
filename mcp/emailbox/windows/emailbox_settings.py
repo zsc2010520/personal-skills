@@ -11,7 +11,7 @@ from pathlib import Path
 
 import emailbox
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 START = "# BEGIN Emailbox for Windows"
 END = "# END Emailbox for Windows"
 EXE = Path(sys.executable).with_name("python.exe")
@@ -75,19 +75,23 @@ def disconnect():
         vault.delete_password(emailbox.SERVICE, "default")
 
 
-def bind(user, password, send, delete):
+def bind(user, password, send, delete, overrides=None):
+    cfg = emailbox.options(overrides)
     emailbox.address(user)
     if not password:
-        raise ValueError
+        name, saved, _, _, prior = emailbox.account()
+        if user != name or any(cfg[k] != prior[k] for k in emailbox.DEFAULTS if k != "images"):
+            raise ValueError
+        password = saved
     change = config_change(CONFIG, EXE)
-    with emailbox.inbox(user, password):
+    with emailbox.inbox(user, password, cfg=cfg):
         pass
     if send:
-        with emailbox.smtp(user, password):
+        with emailbox.smtp(user, password, cfg=cfg):
             pass
     vault = emailbox.vault()
     old = vault.get_password(emailbox.SERVICE, "default")
-    vault.set_password(emailbox.SERVICE, "default", json.dumps([user, password, send, delete]))
+    vault.set_password(emailbox.SERVICE, "default", json.dumps([user, password, send, delete, cfg]))
     try:
         save_config(CONFIG, change)
     except Exception:
@@ -106,11 +110,11 @@ def main():
     root = tk.Tk()
     root.title("Emailbox  ·  " + VERSION)
     root.resizable(False, False)
-    panel = ttk.Frame(root, padding=26)
+    panel = ttk.Frame(root, padding=16)
     panel.grid()
     def label(text, **kwargs):
         ttk.Label(panel, text=text, **kwargs).grid(sticky="w", pady=5)
-    label("连接腾讯企业邮箱", font=("Microsoft YaHei UI", 16, "bold"))
+    label("连接邮箱", font=("Microsoft YaHei UI", 16, "bold"))
     label("凭据仅保存在当前电脑。绑定时验证登录，不发信。")
     label("企业邮箱地址")
     user = ttk.Entry(panel, width=49)
@@ -118,12 +122,43 @@ def main():
     label("客户端专用密码")
     password = ttk.Entry(panel, show="*", width=49)
     password.grid(sticky="ew")
-    send, delete = tk.BooleanVar(), tk.BooleanVar()
+    send, delete, images = tk.BooleanVar(), tk.BooleanVar(), tk.BooleanVar()
+    fields = {k: tk.StringVar(value=str(v)) for k, v in emailbox.DEFAULTS.items() if k != "images"}
+    servers = ttk.Frame(panel)
+    servers.grid(sticky="ew", pady=6)
+    for i, title in enumerate(["协议", "服务器地址", "端口", "加密"]):
+        ttk.Label(servers, text=title).grid(row=0, column=i, sticky="w")
+    for i, proto in enumerate(("imap", "smtp"), 1):
+        ttk.Label(servers, text=proto.upper()).grid(row=i, column=0, padx=(0, 6))
+        ttk.Entry(servers, textvariable=fields[proto+"_host"], width=23).grid(row=i, column=1)
+        ttk.Entry(servers, textvariable=fields[proto+"_port"], width=6).grid(row=i, column=2, padx=4)
+        ttk.Combobox(servers, textvariable=fields[proto+"_tls"], width=10,
+                     values=("SSL/TLS", "STARTTLS"), state="readonly").grid(row=i, column=3)
+
+    def defaults():
+        for name, field in fields.items():
+            field.set(str(emailbox.DEFAULTS[name]))
+
+    def switch():
+        defaults()
+        user.delete(0, "end")
+        password.delete(0, "end")
+        for v in (send, delete, images):
+            v.set(False)
+        status.set("新邮箱验证并保存成功前，原绑定仍有效。")
+        user.focus_set()
+
+    change = ttk.Frame(panel)
+    change.grid(sticky="ew")
+    ttk.Button(change, text="更换邮箱", command=switch).pack(side="left")
+    ttk.Button(change, text="恢复腾讯企业邮箱服务器", command=defaults).pack(side="right")
     ttk.Checkbutton(panel, text="允许单发和批量发送", variable=send).grid(sticky="w", pady=(16, 4))
     ttk.Checkbutton(panel, text="允许移入垃圾箱", variable=delete).grid(sticky="w")
+    ttk.Checkbutton(panel, text="允许按需加载远程图片（可能暴露 IP 和打开时间）",
+                    variable=images).grid(sticky="w")
     label("默认只读。发送和删除须先在 Codex 对话中确认。")
     status = tk.StringVar(value="请填写邮箱地址和客户端专用密码。")
-    ttk.Label(panel, textvariable=status, foreground="#13558c", wraplength=370).grid(sticky="w", pady=10)
+    ttk.Label(panel, textvariable=status, foreground="#13558c", wraplength=340).grid(sticky="w", pady=10)
     actions = ttk.Frame(panel)
     actions.grid(sticky="ew")
     done = queue.Queue()
@@ -132,7 +167,7 @@ def main():
         try:
             bind(*args)
         except ValueError:
-            done.put("请检查邮箱格式及 Codex 配置冲突。已有同名配置不会被覆盖。")
+            done.put("请检查地址、端口及 Codex 配置。换邮箱或服务器时必须重新输入专用密码。")
         except (emailbox.imaplib.IMAP4.error, emailbox.smtplib.SMTPException, OSError):
             done.put("绑定失败。请检查专用密码、邮箱协议、网络及配置目录写入权限。")
         except Exception:
@@ -145,18 +180,23 @@ def main():
             root.after(150, poll)
             return
         for widget in controls:
-            widget.configure(state="normal")
-        status.set(done.get())
+            widget.state(["!disabled"])
+        result = done.get()
+        if result.startswith("已验证"):
+            bound[0] = True
+        status.set(result)
         root.protocol("WM_DELETE_WINDOW", root.destroy)
 
     def connect():
-        args = user.get().strip(), password.get(), send.get(), delete.get()
-        if not args[0] or not args[1]:
+        cfg = {name: field.get() for name, field in fields.items()}
+        cfg["images"] = images.get()
+        args = user.get().strip(), password.get(), send.get(), delete.get(), cfg
+        if not args[0] or (not args[1] and not bound[0]):
             status.set("请填写邮箱地址和客户端专用密码。")
             return
         password.delete(0, "end")
         for widget in controls:
-            widget.configure(state="disabled")
+            widget.state(["disabled"])
         status.set("正在验证邮箱连接并配置 Codex…")
         root.protocol("WM_DELETE_WINDOW", lambda: None)
         threading.Thread(target=worker, args=(args,), daemon=True).start()
@@ -169,26 +209,30 @@ def main():
             except Exception:
                 status.set("无法完整解绑。请检查配置及 Windows 凭据管理器。")
                 return
-            user.delete(0, "end")
-            password.delete(0, "end")
-            send.set(False)
-            delete.set(False)
+            switch()
+            bound[0] = False
             status.set("已解除本机绑定。请重启 Codex。")
 
     save = ttk.Button(actions, text="验证并保存", command=connect)
     save.pack(side="left")
     clear = ttk.Button(actions, text="解除绑定", command=forget)
     clear.pack(side="left", padx=8)
-    ttk.Button(actions, text="查看版本", command=lambda: webbrowser.open(
-        "https://github.com/zsc2010520/personal-skills/tree/main/mcp/emailbox")).pack(side="right")
+    ttk.Button(actions, text="查看更新", command=lambda: webbrowser.open(
+        "https://github.com/zsc2010520/personal-skills/releases")).pack(side="right")
     controls = [save, clear, user, password] + [w for w in panel.winfo_children() if isinstance(w, ttk.Checkbutton)]
+    controls += [w for w in servers.winfo_children() if not isinstance(w, ttk.Label)] + change.winfo_children()
+    bound = [False]
     try:
         if emailbox.vault().get_password(emailbox.SERVICE, "default") is not None:
-            name, _, s, d = emailbox.account()
+            name, _, s, d, cfg = emailbox.account()
+            bound[0] = True
+            for k, field in fields.items():
+                field.set(str(cfg[k]))
+            images.set(cfg["images"])
             user.insert(0, name)
             send.set(s)
             delete.set(d)
-            status.set("已绑定。若需修改，请重新输入客户端专用密码。")
+            status.set("已绑定。仅修改权限时可将密码留空。")
     except Exception:
         status.set("无法读取已有凭据，请检查 Windows 凭据管理器。")
     root.mainloop()

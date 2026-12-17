@@ -8,7 +8,7 @@ import emailbox as mail
 
 class Tests(unittest.TestCase):
     @patch("emailbox.imaplib.IMAP4_SSL")
-    @patch("emailbox.account", return_value=("test@example.com", "fake", False, False))
+    @patch("emailbox.account", return_value=("test@example.com", "fake", False, False, mail.options()))
     def test_read(self, account, connect):
         c = connect.return_value.__enter__.return_value
         c.select.return_value = ("OK", [])
@@ -25,7 +25,7 @@ class Tests(unittest.TestCase):
             self.assertIn("BODY.PEEK", call.args[2])
 
     @patch("emailbox.smtp")
-    @patch("emailbox.account", return_value=("test@example.com", "fake", True, False))
+    @patch("emailbox.account", return_value=("test@example.com", "fake", True, False, mail.options()))
     def test_batch(self, account, smtp):
         targets = ["a@example.org", "b@example.org"]
         preview = mail.prepare_send(targets, "报价", "你好")
@@ -41,7 +41,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(item.args[0]["To"], target)
 
     @patch("emailbox.smtp")
-    @patch("emailbox.account", return_value=("test@example.com", "fake", True, False))
+    @patch("emailbox.account", return_value=("test@example.com", "fake", True, False, mail.options()))
     def test_invalid_or_expired(self, account, smtp):
         def preview():
             return mail.prepare_send(["a@example.org"], "Hi", "test")["ticket"]
@@ -52,12 +52,12 @@ class Tests(unittest.TestCase):
         with patch("emailbox.time.monotonic", return_value=float("inf")):
             self.assertIn("error", mail.confirm_action(second))
         third = preview()
-        account.return_value = ("other@example.com", "fake", True, False)
+        account.return_value = ("other@example.com", "fake", True, False, mail.options())
         self.assertIn("error", mail.confirm_action(third))
         smtp.assert_not_called()
 
     @patch("emailbox.smtp")
-    @patch("emailbox.account", return_value=("test@example.com", "fake", True, False))
+    @patch("emailbox.account", return_value=("test@example.com", "fake", True, False, mail.options()))
     def test_partial(self, account, smtp):
         targets = [x + "@example.org" for x in "abcd"]
         smtp.return_value.__enter__.return_value.send_message.side_effect = [
@@ -67,7 +67,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(result[key], [item])
 
     @patch("emailbox.inbox")
-    @patch("emailbox.account", return_value=("test@example.com", "fake", False, True))
+    @patch("emailbox.account", return_value=("test@example.com", "fake", False, True, mail.options()))
     def test_trash(self, account, inbox):
         c = inbox.return_value.__enter__.return_value
         c.response.return_value = ("UIDVALIDITY", [b"11"])
@@ -84,11 +84,11 @@ class Tests(unittest.TestCase):
 
     def test_stdio_and_eof(self):
         for enabled in [True, False]:
-            code = f"import emailbox as m; m.account=lambda: ('a','b',{enabled},{enabled}); m.serve()"
+            code = f"import emailbox as m; m.account=lambda: ('a','b',{enabled},{enabled},m.options(dict(images={enabled}))); m.serve()"
             tools = tools_for([sys.executable, "-c", code])
             expected = {"read_email", "list_emails"}
             if enabled:
-                expected.update({"prepare_send", "prepare_delete", "confirm_action"})
+                expected.update({"load_remote_images", "prepare_send", "prepare_delete", "confirm_action"})
             self.assertEqual(tools, expected)
 
 

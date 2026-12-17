@@ -30,7 +30,7 @@ subprocess.run(["uv", "pip", "install", "--target", str(site), "--python-platfor
                 "--no-deps", "-r", str(HERE / "requirements-win.txt")], check=True)
 for source in (HERE.parent / "emailbox.py", HERE / "emailbox_settings.py"):
     shutil.copyfile(source, site / source.name)
-shutil.copyfile(HERE / "setup.nsi", "setup.nsi")
+Path("setup.nsi").write_text((HERE / "setup.nsi").read_text(encoding="utf-8"), encoding="utf-8-sig")
 with open("remove.nsh", "w", encoding="utf-8-sig") as out:
     for entry in sorted(runtime.rglob("*"), reverse=True):
         command = "RMDir" if entry.is_dir() else "Delete"

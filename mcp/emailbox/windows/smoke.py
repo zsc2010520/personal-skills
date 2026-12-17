@@ -20,7 +20,7 @@ assert emailbox.vault().persist == 2
 assert emailbox.vault().get_password(emailbox.SERVICE, "default") is None
 with patch.object(emailbox, "inbox"), patch.object(emailbox, "smtp"):
     settings.bind("test@example.org", "FAKE", True, True)
-assert emailbox.account() == ["test@example.org", "FAKE", True, True]
+assert emailbox.account() == ("test@example.org", "FAKE", True, True, emailbox.options())
 config = tomllib.loads(settings.CONFIG.read_text(encoding="utf-8"))["mcp_servers"]["emailbox"]
 tools_for = runpy.run_path(str(Path(__file__).with_name("handshake.py")))["tools_for"]
 assert tools_for([config["command"], *config["args"]]) == {
