@@ -21,7 +21,7 @@ description: 为 VisitlyDesk 分析潜客名单和授权状态，起草中英文
 ### 初始化
 
 - 初次配置先用 doctor 检查。仅当用户要配置或更换时运行 setup，让用户在本机弹窗粘贴 Key。不要录屏、截图、读取剪贴板或显示密钥。等进程结束，再用 doctor 确认。保存只证明本机可读。取消则停止。发信建议使用限域 sending_access。查询优先使用可选 setup --slot read 的密钥，否则沿用发信 Key。403 则说明权限不足，不要要求同事共享管理员密钥。
-- 仅用用户明确指定的内部邮箱运行 `test-address EMAIL`。正式发送前一次性执行 `profile --company COMPANY --address POSTAL_ADDRESS --reply REPLY_EMAIL`，参数按平台安全引用。必须是真实公司、实际地址和有人处理的回复邮箱，不能推测。
+- 仅用用户明确指定的内部邮箱运行 `test-address EMAIL`。正式发送前一次性执行 `profile --company COMPANY --address POSTAL_ADDRESS`，参数按平台安全引用。填写真实公司名称和实际地址。测试和正式邮件的 From、Reply-To 及邮件退订地址固定为 hello@marketing.visitlydesk.com，无需询问回复邮箱。旧配置中的 reply 字段会被忽略。
 - quota 用 usage，最近 20 条任务用 history。测试与正式合计每天 80 封、每月 2800 封，UTC 自然日/月，间隔 30 秒。每个正式地址至少间隔 7 天，UTC 月内最多 3 封。所有 API 请求间隔至少 1 秒。仅本机统计，失败或结果未知会保守占位。若等待可在本次获准任务内等冷却结束后再执行，超额度则停止并汇报。
 
 ### 操作流程

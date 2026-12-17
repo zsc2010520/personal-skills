@@ -18,7 +18,8 @@ import uuid
 from pathlib import Path
 
 BASE = "https://api.resend.com/emails"
-FROM = "VisitlyDesk <hello@marketing.visitlydesk.com>"
+MAILBOX = "hello@marketing.visitlydesk.com"
+FROM = f"VisitlyDesk <{MAILBOX}>"
 SIM = "delivered@resend.dev"
 
 
@@ -35,6 +36,7 @@ def draft(path):
     body = html.escape(data["text"]).replace("\n", "<br>\n")
     return {
         "from": FROM,
+        "reply_to": MAILBOX,
         "to": [data["to"]],
         "subject": data["subject"],
         "text": data["text"],
@@ -101,7 +103,7 @@ def main():
     modes.add_parser("doctor")
     modes.add_parser("test-address").add_argument("email")
     profile = modes.add_parser("profile")
-    for field in ("company", "address", "reply"):
+    for field in ("company", "address"):
         profile.add_argument("--" + field, required=True)
     for name in ("consent", "block", "check"):
         cmd = modes.add_parser(name)

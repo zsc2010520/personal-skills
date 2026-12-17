@@ -50,7 +50,7 @@ python3 scripts/mail.py status "${EMAIL_ID:?填入发送返回的 id}"
 
 | 步骤 | 命令 |
 |---|---|
-| 保存发件资料 | `profile --company COMPANY --address POSTAL_ADDRESS --reply REPLY_EMAIL` |
+| 保存发件资料 | `profile --company COMPANY --address POSTAL_ADDRESS` |
 | 记录明确的邮件订阅 | `consent EMAIL --source RECORD_ID --at 2026-12-01T10:00:00+08:00 --confirmed-opt-in`，时间仅示意 |
 | 核对授权 | `check EMAIL` |
 | 禁止联系 | `block EMAIL --reason unsubscribe`，另支持 complaint、bounce、other |
@@ -74,7 +74,7 @@ set +x
 curl -sS --max-time 20 -i 'https://api.resend.com/emails' \
   -H @- -H 'Content-Type: application/json' \
   -H "Idempotency-Key: visitly-curl/$JOB" \
-  --data-raw '{"from":"VisitlyDesk <hello@marketing.visitlydesk.com>","to":["delivered@resend.dev"],"subject":"VisitlyDesk 收件测试","text":"中文显示测试。无需回复。","html":"<p>中文显示测试。无需回复。</p>","tags":[{"name":"campaign_id","value":"internal_test"}]}' <<END_HEADERS
+  --data-raw '{"from":"VisitlyDesk <hello@marketing.visitlydesk.com>","reply_to":"hello@marketing.visitlydesk.com","to":["delivered@resend.dev"],"subject":"VisitlyDesk 收件测试","text":"中文显示测试。无需回复。","html":"<p>中文显示测试。无需回复。</p>","tags":[{"name":"campaign_id","value":"internal_test"}]}' <<END_HEADERS
 Authorization: Bearer $RESEND_API_KEY
 END_HEADERS
 ```
@@ -85,7 +85,7 @@ END_HEADERS
 | to | 必填 string 或 string[]，API 最多 50 个，试发脚本固定一个 |
 | subject | 普通邮件必填 string，禁止换行 |
 | text、html | 普通邮件至少提供一种，建议同时提供。使用模板时另按官方 template 规范 |
-| reply_to | string 或 string[]，正式活动填已验证可收件的邮箱 |
+| reply_to | 测试和正式邮件固定为 hello@marketing.visitlydesk.com，邮件退订也使用该地址。忽略旧配置中的 reply，不再接受 --reply 参数 |
 | cc、bcc | string 或 string[]，按地址计费，营销邮件逐人投递 |
 | tags | 可选对象数组，每项 name 和 value 各限 256 个 ASCII 字母、数字、下划线或连字符。用内部编号，勿传邮箱 |
 | headers | 自定义邮件头，见第 5 节。与 HTTP 请求头分开 |

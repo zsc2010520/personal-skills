@@ -57,10 +57,9 @@ def check(db, who, required=False):
 
 def profile(args):
     fields(args.company, args.address)
-    email(args.reply)
     HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
     (HOME / "sender.json").write_text(
-        json.dumps(dict(company=args.company, address=args.address, reply=args.reply)),
+        json.dumps(dict(company=args.company, address=args.address)),
         encoding="utf8",
     )
     return {"saved": True}
@@ -69,9 +68,10 @@ def profile(args):
 def compose(data, link):
     path = HOME / "sender.json"
     if not path.exists():
-        raise ValueError("先配置 profile，提供真实公司名称、地址和有人处理的回复邮箱")
+        raise ValueError("先配置 profile，提供真实公司名称和地址")
     cfg = json.loads(path.read_text(encoding="utf8"))
-    reply = email(cfg["reply"])
+    # Ignore legacy sender.json reply overrides.
+    reply = data["reply_to"]
     fields(cfg["company"], cfg["address"])
     reason = "您收到本邮件是因为您已同意接收 VisitlyDesk 产品推广邮件。"
     company = cfg["company"] + " · " + cfg["address"]
@@ -91,7 +91,6 @@ def compose(data, link):
         header = "<" + target + ">, " + header
         data["headers"]["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     data["headers"]["List-Unsubscribe"] = header
-    data["reply_to"] = reply
     data["text"] += f"\n\n{reason}\n{company}\n退订：{target}\n也可回复“退订”。"
     data["html"] += (
         "<hr><p>"

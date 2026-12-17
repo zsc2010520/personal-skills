@@ -61,8 +61,6 @@ class TestSolo(unittest.TestCase):
             "Sample",
             "--address",
             "42 Sample",
-            "--reply",
-            "team@example.org",
         )
         p = self.cli("preview", self.file, "--marketing")
         self.assertNotIn("<script>", p["message"]["html"])
@@ -89,6 +87,26 @@ class TestSolo(unittest.TestCase):
         self.cli("block", self.to.upper())
         with self.assertRaisesRegex(ValueError, "禁发"):
             self.allow()
+
+    def test_fixed_mailbox(self):
+        fixed = "hello@marketing.visitlydesk.com"
+        self.cli("profile", "--company", "Sample", "--address", "42 Sample")
+        path = self.root / "sender.json"
+        cfg = json.loads(path.read_text(encoding="utf8"))
+        self.assertNotIn("reply", cfg)
+        cfg["reply"] = "old@example.org"
+        path.write_text(json.dumps(cfg), encoding="utf8")
+        for flags in ([], ["--marketing"], ["--marketing", "--unsubscribe-url", "https://example.net/u/42"]):
+            msg = self.cli("preview", self.file, *flags)["message"]
+            self.assertEqual(msg["from"], f"VisitlyDesk <{fixed}>")
+            self.assertEqual(msg["reply_to"], fixed)
+            self.assertNotIn(cfg["reply"], json.dumps(msg))
+            if flags:
+                self.assertIn("mailto:" + fixed, msg["headers"]["List-Unsubscribe"])
+            if len(flags) == 1:
+                self.assertIn("mailto:" + fixed, msg["html"])
+            if len(flags) > 1:
+                self.assertIn(flags[-1], msg["headers"]["List-Unsubscribe"])
 
     def test_limits(self):
         self.allow()
