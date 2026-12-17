@@ -1,0 +1,4 @@
+interface:
+  display_name: "VisitlyDesk 邮件营销"
+  short_description: "为 VisitlyDesk 起草邮件、预览内容、测试发送并核对 Resend 回执"
+  default_prompt: "请用 $visitly-marketing 准备一封 VisitlyDesk 产品介绍邮件，先预览，不发送。"

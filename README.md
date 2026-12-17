@@ -23,6 +23,12 @@
 | [xhs-browser-publish](skills/xiaohongshu/xhs-browser-publish/SKILL.md) | 读取已准备的 JSON 文案，通过 Codex 内置浏览器上传素材并保存小红书草稿 |
 | [xhs-browser-note-count](skills/xiaohongshu/xhs-browser-note-count/SKILL.md) | 按自然月统计小红书账号图文、视频和总发布数量，保存逐条明细 |
 
+### Visitly（`skills/visitly/`）
+
+| 技能 | 用途 |
+| --- | --- |
+| [visitly-marketing](skills/visitly/visitly-marketing/SKILL.md) | 分析潜客授权、起草邮件、生成离线 HTML 预览、通过 Resend 单封试发及查询回执。见[接口文档](skills/visitly/visitly-marketing/references/resend.md) |
+
 ## 安装
 
 将需要的技能文件夹（包含 `SKILL.md` 的那一层，例如 `skills/aep/aep-query-service-sql`）复制到本机 `~/.codex/skills/` 目录，保留其中的子目录和参考文件。领域目录本身只用于归类，不需要复制。
@@ -36,3 +42,5 @@
 小红书相关技能使用已登录小红书的 Codex 内置浏览器，并遵循当前环境提供的浏览器工具文档。浏览器 API 和平台页面可能变化，运行时核验当前可用能力。
 
 发布技能需要用户提供已准备好的 JSON 文案与素材路径，默认保存为草稿。统计技能接受账号主页或账号 CSV 清单。输入与输出路径均可由用户指定。
+
+Visitly 邮件脚本使用 Python 3.9+ 标准库。预览无需密钥。试发或查询需单独配置相应权限。复制完整技能目录后，可输入 `$visitly-marketing 用示例生成邮件预览，不发送`。
