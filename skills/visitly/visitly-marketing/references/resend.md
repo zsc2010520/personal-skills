@@ -1,6 +1,6 @@
 # VisitlyDesk × Resend 邮件接口
 
-适用于写代码的 Codex 和操作单封测试的同事。2026-12-17 核对。外部接口由 Resend 提供，本包提供本地 Python 命令。此前通过 curl 实测过单封 POST 和 GET，收到 delivered。本包中的地址和 ID 均为模拟或占位数据。
+适用于写代码的 Codex 和使用单人版的同事。2026-12-17 核对。外部接口由 Resend 提供，本包提供本地 Python 命令。此前通过 curl 实测过单封 POST 和 GET，收到 delivered。本包中的地址和 ID 均为模拟或占位数据。
 
 ## 1. 五分钟上手
 
@@ -19,7 +19,17 @@ python3 scripts/mail.py preview references/example.json --html preview.html
 
 输入仅接受三个非空字符串。to 是单个地址，subject 是单行标题，text 是纯文本正文，换行用 JSON 的 \n。脚本转义 HTML 并生成双版本正文。输出 message 是最终待发请求，digest 为其 SHA-256，suggested_job 是新任务 UUID。预览不联网、不读密钥。
 
-通过本机密钥管理器或后端注入变量，勿在聊天或仓库粘贴密钥。仅在确认试发后执行以下命令，将变量替换为实际值。预览摘要用于发现内容变动，不能替代人员审批。
+### 单人版配置
+
+日常操作直接告诉 Codex “$visitly-marketing 初始化发信配置，打开本机密钥输入框”。Codex 运行 `python3 -B scripts/mail.py setup`。Windows 用 `py -3 -B scripts/mail.py setup`。仅在弹窗输入 Key。需要桌面 Python 和 tkinter，可用 python.org 的完整 Python 安装包。macOS 保存在登录钥匙串，Windows 通过当前用户 DPAPI 加密保存在 ~/.visitly-marketing/。勿把密钥放进对话、项目文件或命令。轮换时重新运行 setup，再到 Resend 撤销旧 Key。
+
+- `doctor` 只报告配置是否存在，不联网验证。已有环境变量优先于本地保存值，send_env_override 为 true 时先处理旧变量。
+- `setup --slot read` 可选。查询优先用查询槽，未配置则尝试发信 Key。仅发送权限可能收到 403。优先用后台查看，不向同事分发 full_access。
+- `test-address EMAIL` 保存一个内部测试邮箱，环境变量 VISITLY_TEST_TO 可覆盖。测试地址不能用于客户营销。
+- `usage` 查看本地额度、wait_seconds、结果未知数。实际还可用量要同时参考官方 Usage。`history` 查询最近 20 个任务和邮件 ID。
+- 可直接说 “$visitly-marketing 查询今天的发送量和还要等多久” 或 “$visitly-marketing 这个邮箱已要求退订，加入禁发名单”。
+
+下列环境变量仅供开发者兼容旧版或直接使用 curl。密码框不会导出密钥给 shell。仅在确认试发后执行以下命令，将变量替换为实际值。预览摘要用于发现内容变动，不能替代人员审批。
 
 ```bash
 python3 scripts/mail.py test references/example.json --digest "${DIGEST:?填入预览摘要}" --job "${JOB:?填入任务 UUID}"
@@ -32,7 +42,24 @@ python3 scripts/mail.py status "${EMAIL_ID:?填入发送返回的 id}"
 | VISITLY_TEST_TO | 可选，操作者指定的一个内部测试邮箱。未设置时仅允许 delivered@resend.dev |
 | RESEND_READ_API_KEY | 查询。需有读取能力，sending_access 无法查询。此变量名为项目约定，Resend 的 full_access 权限很大，留在受信后端，普通同事可用后台查回执 |
 
-每个任务记录 job、digest、操作时间、结果、email_id。任务 UUID 由本地生成，email_id 由 Resend 返回，两者不可混用。脚本成功输出 JSON，失败以非零退出，不自动重试或写任务库。本机环境变量可修改，不能用作团队权限系统。
+每个任务记录 job、digest、操作时间、结果、email_id。任务 UUID 由本地生成，email_id 由 Resend 返回，两者不可混用。脚本成功输出 JSON，失败以非零退出，写本地 SQLite 任务记录，不自动重试。本机环境变量可修改，不能用作团队权限系统。
+
+### 正式营销邮件
+
+以下均为 mail.py 子命令，实际由 Codex 执行，参数值须使用真实业务资料。没有单独的营销服务器。邮件正文与标题格式同测试草稿。
+
+| 步骤 | 命令 |
+|---|---|
+| 保存发件资料 | `profile --company COMPANY --address POSTAL_ADDRESS --reply REPLY_EMAIL` |
+| 记录明确的邮件订阅 | `consent EMAIL --source RECORD_ID --at 2026-12-01T10:00:00+08:00 --confirmed-opt-in`，时间仅示意 |
+| 核对授权 | `check EMAIL` |
+| 禁止联系 | `block EMAIL --reason unsubscribe`，另支持 complaint、bounce、other |
+| 预览完整页脚 | `preview DRAFT.json --marketing --html NEW.html` |
+| 确认内容并核对退订后发出 | `marketing DRAFT.json --digest DIGEST --job UUID --approved --opt-outs-checked` |
+
+单封使用 mailto 退订和回复退订，必须有人收件并执行 block。若适用规则要求一键退订或开展批量营销，预览和发送都需追加 `--unsubscribe-url URL`，使用真实的收件人专属 HTTPS 链接。脚本只检查格式并生成头部，不托管端点，不能证明链接有效。授权来源、收件人意愿、地址真实性、人工审批和外部退订状态由操作员负责核实。授权和禁发按邮箱摘要保存，禁发优先，重复导入授权无法解除禁发。
+
+本地 ~/.visitly-marketing/ 下的 jobs.db 保存任务、邮箱摘要、授权来源和禁发状态，serial.db 用于串行锁，sender.json 与 test-address 保存发件资料及测试地址。请使用固定系统账号，保护本机文件，换电脑时先迁移并核对发送及退订历史。不要把数据目录提交到仓库。使用 `python3 -B scripts/test_offline.py` 可运行隔离测试，不发送邮件。
 
 ## 2. HTTP 接口
 
@@ -96,11 +123,11 @@ POST /emails/batch 接受最多 100 个独立邮件对象组成的数组，不�
 | Marketing | 1,000 联系人、3 个分群、Broadcasts 次数不限。仍须遵守许可和信誉要求 |
 | 信誉 | 退信率低于 4%，垃圾邮件投诉率低于 0.08%。小批量出现投诉就暂停检查 |
 
-建议团队起步按单并发、间隔 30 秒、每日 80 封、每月 2,800 封控制，单联系人间隔至少 7 天且月内最多 3 封营销邮件。这些是内部建议，脚本没有强制执行。多机上线前用共享队列和数据库原子预占额度，按团队与联系人去重，发送前复查退订。未接入时只用于人工单封测试。
+单人版强制单并发、API 间隔至少 1 秒、发信间隔 30 秒、每天 80 封、每月 2,800 封。UTC 自然日与自然月。测试和正式共用额度。正式营销同一邮箱至少间隔 7 天，UTC 自然月最多 3 封。先写任务再请求，失败和未知也保守占额。只有本机通过此脚本的任务计入，其他设备、curl、后台及入站用量不会同步。信誉指标由操作员查 Metrics，脚本不自动判断全账号退信率和投诉率。
 
 ## 4. 幂等和故障
 
-Idempotency-Key 长度 1–256，服务端保留 24 小时。同一任务重试必须沿用原 URL、方法、请求正文和键。脚本用 visitly-test/ 加 job，curl 示例是独立演示，不能用来重试脚本请求。超过窗口或结果不明时先查后台日志。生产系统使用唯一任务约束，不能依赖 24 小时缓存长期去重。
+Idempotency-Key 长度 1–256，服务端保留 24 小时。同一任务重试必须沿用原 URL、方法、请求正文和键。脚本用 visitly-test/ 或 visitly-marketing/ 加 job，curl 示例是独立演示，不能用来重试脚本请求。超过窗口或结果不明时先查后台日志。生产系统使用唯一任务约束，不能依赖 24 小时缓存长期去重。
 
 | HTTP 或错误 name | 处理 |
 |---|---|
@@ -111,11 +138,11 @@ Idempotency-Key 长度 1–256，服务端保留 24 小时。同一任务重试�
 | 409 invalid_idempotent_request | 同键正文变化，查明原结果，勿换键盲发 |
 | 429 rate_limit_exceeded | 按 Retry-After 等待，降低全团队请求速率 |
 | 429 daily_quota_exceeded、monthly_quota_exceeded | 暂停至额度恢复，Resend 不替你排队 |
-| 网络超时、5xx | 结果可能未知，先查记录。确需重试且仍在幂等窗口内，建议 60、120、240 秒退避，最多 3 次，之后人工处理 |
+| 网络超时、5xx | 结果可能未知，先查记录。本地脚本锁定未知任务以防重复，不自动补发，先查后台 |
 
 ## 5. 回执和退订的服务端约定
 
-以下为后续开发设计，未部署。Webhook 用 HTTPS 接收 POST，保留原始字节，用服务端签名密钥和官方 SDK 验证 svix-id、svix-timestamp、svix-signature。验签失败拒绝，成功后按 svix-id 去重，持久化再回 2xx。按 data.email_id 关联发送记录，保留 type 和 created_at，容忍重复、乱序和迟到事件。
+以下为后续开发设计，未部署。当前仅在主动查询时同步单个最新状态，不能覆盖完整历史。Webhook 用 HTTPS 接收 POST，保留原始字节，用服务端签名密钥和官方 SDK 验证 svix-id、svix-timestamp、svix-signature。验签失败拒绝，成功后按 svix-id 去重，持久化再回 2xx。按 data.email_id 关联发送记录，保留 type 和 created_at，容忍重复、乱序和迟到事件。
 
 | 事件（GET 的 last_event 通常省略 email.） | 动作 |
 |---|---|

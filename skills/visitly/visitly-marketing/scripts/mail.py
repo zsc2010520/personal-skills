@@ -1,5 +1,11 @@
-"""VisitlyDesk single-message test client. Python 3.9+, standard library."""
+"""VisitlyDesk single-user mail client. Python 3.9+, standard library."""
+
 import argparse
+import sqlite3
+import time
+import ledger
+import marketing
+import vault
 import hashlib
 import html
 import json
@@ -23,13 +29,17 @@ def draft(path):
     for k, v in data.items():
         if not isinstance(v, str) or not v.strip() or "\0" in v:
             raise ValueError(k + " 必须是非空字符串")
-    if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", data["to"]):
-        raise ValueError("仅支持单个普通邮箱")
+    marketing.email(data["to"])
     if any(ord(c) < 32 for c in data["subject"]):
         raise ValueError("标题包含控制字符")
     body = html.escape(data["text"]).replace("\n", "<br>\n")
-    return {"from": FROM, "to": [data["to"]], "subject": data["subject"],
-            "text": data["text"], "html": '<div style="font:16px/1.7 sans-serif">' + body + '</div>'}
+    return {
+        "from": FROM,
+        "to": [data["to"]],
+        "subject": data["subject"],
+        "text": data["text"],
+        "html": '<div style="font:16px/1.7 sans-serif">' + body + "</div>",
+    }
 
 
 def encode(data):
@@ -41,62 +51,188 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def request(email_id=None, payload=None, idem=None):
+def request(db, key, email_id=None, payload=None, idem=None):
     env = "RESEND_READ_API_KEY" if email_id else "RESEND_API_KEY"
-    key = os.getenv(env, "")
+
     if not re.fullmatch(r"re_[a-zA-Z0-9_-]+", key):
         raise ValueError("未配置有效的 " + env)
-    headers = {"Authorization": "Bearer " + key, "User-Agent": "visitly-marketing/1.0"}
+    headers = {"Authorization": "Bearer " + key, "User-Agent": "visitly-marketing/1.1"}
     if payload:
         headers.update({"Content-Type": "application/json", "Idempotency-Key": idem})
     url = BASE + ("/" + email_id if email_id else "")
     req = urllib.request.Request(url, data=payload, headers=headers)
+    now = time.time()
+    if ledger.remaining(db, "api", now):
+        raise ValueError("API 冷却中，请稍后再查")
+    ledger.gate(db, "api", now + 1)
     try:
         with urllib.request.build_opener(NoRedirect()).open(req, timeout=20) as res:
             result = json.load(res)
             if not isinstance(result, dict) or not result.get("id"):
                 raise ValueError("响应缺少邮件 ID，先查日志，勿重新创建任务")
-            return {k: result[k] for k in ("id", "created_at", "last_event") if k in result}
+            return {
+                k: result[k] for k in ("id", "created_at", "last_event") if k in result
+            }
     except urllib.error.HTTPError as exc:
         try:
             name = json.load(exc).get("name", "unknown")
         except (ValueError, AttributeError):
             name = "unknown"
-        raise ValueError(f"HTTP {exc.code} {name} retry-after={exc.headers.get('Retry-After','-')}") from None
+        if exc.code == 429:
+            ledger.backoff(db, exc.headers, name)
+        if idem and 400 <= exc.code < 500 and exc.code != 409:
+            db.execute(
+                "UPDATE jobs SET state=? WHERE job=?",
+                ("HTTP " + str(exc.code), idem.split("/")[-1]),
+            )
+        raise ValueError(
+            f"HTTP {exc.code} {name} retry-after={exc.headers.get('Retry-After','-')}"
+        ) from None
 
 
 def main():
     p = argparse.ArgumentParser()
     modes = p.add_subparsers(dest="mode", required=True)
+    modes.add_parser("setup").add_argument(
+        "--slot", choices=["send", "read"], default="send"
+    )
+    modes.add_parser("usage")
+    modes.add_parser("history")
+    modes.add_parser("doctor")
+    modes.add_parser("test-address").add_argument("email")
+    profile = modes.add_parser("profile")
+    for field in ("company", "address", "reply"):
+        profile.add_argument("--" + field, required=True)
+    for name in ("consent", "block", "check"):
+        cmd = modes.add_parser(name)
+        cmd.add_argument("email")
+        if name == "consent":
+            cmd.add_argument("--source", required=True)
+            cmd.add_argument("--at", required=True)
+            cmd.add_argument("--confirmed-opt-in", required=True, action="store_true")
+        if name == "block":
+            cmd.add_argument(
+                "--reason",
+                choices=["unsubscribe", "complaint", "bounce", "other"],
+                default="unsubscribe",
+            )
     preview = modes.add_parser("preview")
     preview.add_argument("file")
     preview.add_argument("--html")
-    send = modes.add_parser("test")
-    send.add_argument("file")
-    send.add_argument("--digest", required=True)
-    send.add_argument("--job", required=True, type=uuid.UUID)
+    preview.add_argument("--marketing", action="store_true")
+    preview.add_argument("--unsubscribe-url")
+    for mode in ("test", "marketing"):
+        send = modes.add_parser(mode)
+        send.add_argument("file")
+        send.add_argument("--digest", required=True)
+        send.add_argument("--job", required=True, type=uuid.UUID)
+        if mode == "marketing":
+            send.add_argument("--unsubscribe-url")
+            send.add_argument("--approved", action="store_true", required=True)
+            send.add_argument("--opt-outs-checked", action="store_true", required=True)
     modes.add_parser("status").add_argument("id", type=uuid.UUID)
     args = p.parse_args()
-    if args.mode == "status":
-        return request(email_id=str(args.id))
+    if args.mode == "profile":
+        return marketing.profile(args)
+    if args.mode in ("consent", "block", "check"):
+        with ledger.session() as db:
+            return marketing.manage(db, args)
+    if args.mode == "setup":
+        return vault.configure(args.slot)
+    if args.mode == "doctor":
+        return dict(
+            send=bool(vault.get("send")),
+            dedicated_read=bool(vault.get("read")),
+            profile=(ledger.HOME / "sender.json").exists(),
+            test_address=bool(
+                os.getenv("VISITLY_TEST_TO") or (ledger.HOME / "test-address").exists()
+            ),
+            send_env_override=bool(os.getenv("RESEND_API_KEY")),
+            verified_online=False,
+        )
+    if args.mode in ("usage", "history", "status", "test-address"):
+        with ledger.session() as db:
+            if args.mode == "usage":
+                return ledger.usage(db, time.time())
+            if args.mode == "history":
+                return [
+                    dict(x)
+                    for x in db.execute(
+                        "SELECT job,kind,datetime(ts,'unixepoch') AS utc,email_id,state FROM jobs ORDER BY ts DESC LIMIT 20"
+                    )
+                ]
+            if args.mode == "test-address":
+                if not re.fullmatch(
+                    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", args.email
+                ):
+                    raise ValueError("需要一个测试邮箱")
+                (ledger.HOME / "test-address").write_text(args.email, encoding="utf8")
+                return {"saved": True}
+            result = request(
+                db, vault.get("read") or vault.get("send"), email_id=str(args.id)
+            )
+            state = result.get("last_event", "accepted")
+            db.execute(
+                "UPDATE jobs SET state=? WHERE email_id=?", (state, str(args.id))
+            )
+            if state in ("complained", "bounced", "suppressed"):
+                db.execute(
+                    "INSERT OR REPLACE INTO blocked SELECT recipient,? FROM jobs WHERE email_id=?",
+                    (state, str(args.id)),
+                )
+            return result
     data = draft(args.file)
+    if args.mode == "marketing" or getattr(args, "marketing", False):
+        data = marketing.compose(data, args.unsubscribe_url)
+    elif getattr(args, "unsubscribe_url", None):
+        raise ValueError("退订 URL 仅用于营销模式")
     raw = encode(data)
     digest = hashlib.sha256(raw).hexdigest()
     if args.mode == "preview":
         if args.html:
             with open(args.html, "x", encoding="utf-8") as f:
-                f.write('<!doctype html><meta charset="utf-8"><h2>' +
-                        html.escape(data["subject"]) + "</h2>" + data["html"])
-        return {"mode": "offline", "digest": digest, "suggested_job": str(uuid.uuid4()), "message": data}
+                f.write(
+                    '<!doctype html><meta charset="utf-8"><h2>'
+                    + html.escape(data["subject"])
+                    + "</h2>"
+                    + data["html"]
+                )
+        return {
+            "mode": "offline",
+            "digest": digest,
+            "suggested_job": str(uuid.uuid4()),
+            "message": data,
+        }
     if digest != args.digest:
         raise ValueError("预览与当前内容不一致，请重新预览")
-    if data["to"][0] not in (SIM, os.getenv("VISITLY_TEST_TO", "")):
+    test_file = ledger.HOME / "test-address"
+    allowed = os.getenv("VISITLY_TEST_TO") or (
+        test_file.read_text(encoding="utf8") if test_file.exists() else ""
+    )
+    if args.mode == "test" and data["to"][0] not in (SIM, allowed):
         raise ValueError("不在测试地址范围内")
-    return request(payload=raw, idem="visitly-test/" + str(args.job))
+    if args.mode == "marketing" and data["to"][0].lower().endswith("@resend.dev"):
+        raise ValueError("模拟地址请用 test")
+    key = vault.get("send")
+    if not re.fullmatch(r"re_[a-zA-Z0-9_-]+", key):
+        raise ValueError("请先运行 setup")
+    with ledger.session() as db:
+        job = str(args.job)
+        cached = ledger.reserve(db, job, digest, data["to"][0], args.mode, time.time())
+        if cached:
+            return cached
+        result = request(db, key, payload=raw, idem="visitly-" + args.mode + "/" + job)
+        db.execute(
+            "UPDATE jobs SET email_id=?,state='accepted' WHERE job=?",
+            (result["id"], job),
+        )
+        return result
 
 
 if __name__ == "__main__":
     try:
+        if os.name == "nt":
+            sys.stdout.reconfigure(encoding="utf-8")
         print(json.dumps(main(), ensure_ascii=False, indent=2))
-    except (ValueError, OSError, OverflowError) as error:
+    except (ValueError, OSError, OverflowError, sqlite3.Error, ImportError) as error:
         sys.exit(str(error) + "。若发送结果未知，先查日志，勿换 job 重发。")
