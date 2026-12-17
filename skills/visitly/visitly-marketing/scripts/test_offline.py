@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import mail
 import ledger
-import marketing
+import learn
 
 
 class TestSolo(unittest.TestCase):
@@ -20,7 +20,7 @@ class TestSolo(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for module in (ledger, marketing, mail.vault):
+        for module in (ledger, mail.vault):
             self.start(patch.object(module, "HOME", self.root))
         self.start(patch.dict(os.environ, {}, clear=True))
         self.start(patch.object(mail.vault, "get", return_value="re_mock"))
@@ -55,13 +55,6 @@ class TestSolo(unittest.TestCase):
         )
 
     def test_consent_digest_and_cache(self):
-        self.cli(
-            "profile",
-            "--company",
-            "Sample",
-            "--address",
-            "42 Sample",
-        )
         p = self.cli("preview", self.file, "--marketing")
         self.assertNotIn("<script>", p["message"]["html"])
         self.assertIn("mailto:", p["message"]["html"])
@@ -90,23 +83,73 @@ class TestSolo(unittest.TestCase):
 
     def test_fixed_mailbox(self):
         fixed = "hello@marketing.visitlydesk.com"
-        self.cli("profile", "--company", "Sample", "--address", "42 Sample")
         path = self.root / "sender.json"
-        cfg = json.loads(path.read_text(encoding="utf8"))
-        self.assertNotIn("reply", cfg)
-        cfg["reply"] = "old@example.org"
+        cfg = {
+            "company": "Legacy Corp",
+            "address": "42 Old Road",
+            "reply": "old@example.org",
+        }
         path.write_text(json.dumps(cfg), encoding="utf8")
-        for flags in ([], ["--marketing"], ["--marketing", "--unsubscribe-url", "https://example.net/u/42"]):
+        for flags in (
+            [],
+            ["--marketing"],
+            ["--marketing", "--unsubscribe-url", "https://example.net/u/42"],
+        ):
             msg = self.cli("preview", self.file, *flags)["message"]
-            self.assertEqual(msg["from"], f"VisitlyDesk <{fixed}>")
+            self.assertEqual(msg["from"], f"Visitly Desk <{fixed}>")
             self.assertEqual(msg["reply_to"], fixed)
-            self.assertNotIn(cfg["reply"], json.dumps(msg))
+            for value in cfg.values():
+                self.assertNotIn(value, json.dumps(msg))
+            if flags:
+                self.assertIn("https://www.visitlydesk.com/", msg["text"])
+                self.assertIn("Visitly Desk", msg["html"])
             if flags:
                 self.assertIn("mailto:" + fixed, msg["headers"]["List-Unsubscribe"])
             if len(flags) == 1:
                 self.assertIn("mailto:" + fixed, msg["html"])
             if len(flags) > 1:
                 self.assertIn(flags[-1], msg["headers"]["List-Unsubscribe"])
+
+    def test_intro_offline(self):
+        for i, recipient in enumerate([mail.SIM, self.to]):
+            if i:
+                self.cli("test-address", self.to)
+            html = self.root / f"preview{i}.html"
+            draft = self.root / f"preview{i}.json"
+            p = self.cli("intro", "--draft", draft, "--html", html)
+            self.assertEqual(p["message"]["to"], [recipient])
+            self.assertEqual(p["message"]["reply_to"], mail.MAILBOX)
+            self.assertIn("海外客户", html.read_text(encoding="utf8"))
+            self.assertEqual(p["digest"], self.cli("preview", draft)["digest"])
+            with self.assertRaises(FileExistsError):
+                self.cli("intro", "--draft", draft, "--html", html)
+        self.http.assert_not_called()
+        mail.vault.get.assert_not_called()
+        self.assertEqual(self.cli("usage")["day_used"], 0)
+
+    def test_product_cache(self):
+        cache = self.root / "pages.json"
+        with (
+            patch.object(learn, "CACHE", cache),
+            patch.object(
+                learn, "fetch", return_value={"text": "first", "assets": []}
+            ) as fetch,
+        ):
+            learn.refresh(now=1)
+            self.assertEqual(fetch.call_count, 4)
+            learn.refresh(now=learn.TTL)
+            self.assertEqual(fetch.call_count, 4)
+            fetch.return_value = {"text": "second", "assets": []}
+            state, _ = learn.refresh(now=learn.TTL + 1)
+            self.assertEqual(state["zh"]["status"], "changed")
+            fetch.side_effect = OSError()
+            state, records = learn.refresh(force=True, now=learn.TTL + 2)
+            self.assertTrue(state["en"]["status"].startswith("unavailable"))
+            self.assertEqual(records["en"]["text"], "second")
+            self.assertEqual(records["en"]["at"], learn.TTL + 1)
+            fetch.side_effect = None
+            state, _ = learn.refresh(now=learn.TTL + 3)
+            self.assertEqual(state["en"]["status"], "unchanged")
 
     def test_limits(self):
         self.allow()

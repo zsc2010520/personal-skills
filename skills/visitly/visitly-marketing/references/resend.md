@@ -1,10 +1,10 @@
 # VisitlyDesk × Resend 邮件接口
 
-适用于写代码的 Codex 和使用单人版的同事。2026-12-17 核对。外部接口由 Resend 提供，本包提供本地 Python 命令。此前通过 curl 实测过单封 POST 和 GET，收到 delivered。本包中的地址和 ID 均为模拟或占位数据。
+适用于写代码的 Codex 和使用单人版的同事。2026-12-17 核对。外部接口由 Resend 提供，本包提供本地 Python 命令。此前通过 curl 实测过单封 POST 和 GET，收到 delivered。示例收件地址和 ID 为模拟或占位数据，发件与回信地址为真实品牌地址。
 
 ## 1. 五分钟上手
 
-将整个 visitly-marketing 文件夹放进 ~/.codex/skills/，新会话中输入以下任一请求。
+首次对 Codex 说“安装并初始化 https://github.com/zsc2010520/personal-skills/tree/main/skills/visitly/visitly-marketing ”。已安装则说 `$visitly-marketing 初始化`。初始化以中文 HTML 预览结束，后续可直接说：
 
 - `$visitly-marketing 分析附件，按企业去重，区分业务相关性和邮件授权。只给统计和三封样稿。`
 - `$visitly-marketing 用示例生成 HTML 预览，先不发送。`
@@ -46,20 +46,21 @@ python3 scripts/mail.py status "${EMAIL_ID:?填入发送返回的 id}"
 
 ### 正式营销邮件
 
+Visitly Desk 是个人开发的产品。无需配置公司名称或邮寄地址。固定品牌 Visitly Desk 与官网 https://www.visitlydesk.com/ 。仅在适用规则允许时执行已授权的单封联系。按 [Resend 批量政策](https://resend.com/legal/acceptable-use)，批量发送须提供有效地址与公司名称。当前品牌页脚不满足该条件，批量仅做预览。
+
 以下均为 mail.py 子命令，实际由 Codex 执行，参数值须使用真实业务资料。没有单独的营销服务器。邮件正文与标题格式同测试草稿。
 
 | 步骤 | 命令 |
 |---|---|
-| 保存发件资料 | `profile --company COMPANY --address POSTAL_ADDRESS` |
 | 记录明确的邮件订阅 | `consent EMAIL --source RECORD_ID --at 2026-12-01T10:00:00+08:00 --confirmed-opt-in`，时间仅示意 |
 | 核对授权 | `check EMAIL` |
 | 禁止联系 | `block EMAIL --reason unsubscribe`，另支持 complaint、bounce、other |
 | 预览完整页脚 | `preview DRAFT.json --marketing --html NEW.html` |
 | 确认内容并核对退订后发出 | `marketing DRAFT.json --digest DIGEST --job UUID --approved --opt-outs-checked` |
 
-单封使用 mailto 退订和回复退订，必须有人收件并执行 block。若适用规则要求一键退订或开展批量营销，预览和发送都需追加 `--unsubscribe-url URL`，使用真实的收件人专属 HTTPS 链接。脚本只检查格式并生成头部，不托管端点，不能证明链接有效。授权来源、收件人意愿、地址真实性、人工审批和外部退订状态由操作员负责核实。授权和禁发按邮箱摘要保存，禁发优先，重复导入授权无法解除禁发。
+单封使用 mailto 退订和回复退订，必须有人收件并执行 block。若适用规则要求一键退订或开展批量营销，预览和发送都需追加 `--unsubscribe-url URL`，使用真实的收件人专属 HTTPS 链接。脚本只检查格式并生成头部，不托管端点，不能证明链接有效。授权来源、收件人意愿、人工审批和外部退订状态由操作员负责核实。授权和禁发按邮箱摘要保存，禁发优先，重复导入授权无法解除禁发。
 
-本地 ~/.visitly-marketing/ 下的 jobs.db 保存任务、邮箱摘要、授权来源和禁发状态，serial.db 用于串行锁，sender.json 与 test-address 保存发件资料及测试地址。请使用固定系统账号，保护本机文件，换电脑时先迁移并核对发送及退订历史。不要把数据目录提交到仓库。使用 `python3 -B scripts/test_offline.py` 可运行隔离测试，不发送邮件。
+本地 ~/.visitly-marketing/ 下的 jobs.db 保存任务、邮箱摘要、授权来源和禁发状态，serial.db 用于串行锁，test-address 保存内部测试地址。旧 sender.json 不再读取。请使用固定系统账号，保护本机文件，换电脑时先迁移并核对发送及退订历史。不要把数据目录提交到仓库。使用 `python3 -B scripts/test_offline.py` 可运行隔离测试，不发送邮件。
 
 ## 2. HTTP 接口
 
@@ -74,14 +75,14 @@ set +x
 curl -sS --max-time 20 -i 'https://api.resend.com/emails' \
   -H @- -H 'Content-Type: application/json' \
   -H "Idempotency-Key: visitly-curl/$JOB" \
-  --data-raw '{"from":"VisitlyDesk <hello@marketing.visitlydesk.com>","reply_to":"hello@marketing.visitlydesk.com","to":["delivered@resend.dev"],"subject":"VisitlyDesk 收件测试","text":"中文显示测试。无需回复。","html":"<p>中文显示测试。无需回复。</p>","tags":[{"name":"campaign_id","value":"internal_test"}]}' <<END_HEADERS
+  --data-raw '{"from":"Visitly Desk <hello@marketing.visitlydesk.com>","reply_to":"hello@marketing.visitlydesk.com","to":["delivered@resend.dev"],"subject":"VisitlyDesk 收件测试","text":"中文显示测试。无需回复。","html":"<p>中文显示测试。无需回复。</p>","tags":[{"name":"campaign_id","value":"internal_test"}]}' <<END_HEADERS
 Authorization: Bearer $RESEND_API_KEY
 END_HEADERS
 ```
 
 | 字段 | 类型和约束 |
 |---|---|
-| from | 必填 string，固定 VisitlyDesk &lt;hello@marketing.visitlydesk.com&gt;。发信验证不等于开通收件箱 |
+| from | 必填 string，固定 Visitly Desk &lt;hello@marketing.visitlydesk.com&gt;。发信验证不等于开通收件箱 |
 | to | 必填 string 或 string[]，API 最多 50 个，试发脚本固定一个 |
 | subject | 普通邮件必填 string，禁止换行 |
 | text、html | 普通邮件至少提供一种，建议同时提供。使用模板时另按官方 template 规范 |

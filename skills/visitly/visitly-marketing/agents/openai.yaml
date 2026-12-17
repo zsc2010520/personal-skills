@@ -1,4 +1,4 @@
 interface:
-  display_name: "VisitlyDesk 邮件营销"
-  short_description: "配置密钥、管理授权和发送频率、预览并发送 VisitlyDesk 邮件、查询回执"
-  default_prompt: "请用 $visitly-marketing 检查本机配置和剩余额度，先不发送。"
+  display_name: "Visitly Desk 营销助手"
+  short_description: "首次初始化、学习 Visitly Desk 官网、研究潜客、预览邮件并管理授权与回执"
+  default_prompt: "请用 $visitly-marketing 初始化，已有配置就复用，只生成预览，不发送。"

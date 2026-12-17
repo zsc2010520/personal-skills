@@ -1,12 +1,14 @@
 """Permission and footer checks for VisitlyDesk opt-in email."""
 
 import html
-import json
 import re
 import time
 from datetime import datetime
 from urllib.parse import urlsplit
-from ledger import HOME, address
+from ledger import address
+
+BRAND = "Visitly Desk"
+WEBSITE = "https://www.visitlydesk.com/"
 
 
 def email(value):
@@ -21,7 +23,7 @@ def fields(*values):
     if any(
         not isinstance(v, str) or not v.strip() or not v.isprintable() for v in values
     ):
-        raise ValueError("企业名称、地址、授权来源等必须是非空单行文本")
+        raise ValueError("授权来源必须是非空单行文本")
 
 
 def manage(db, args):
@@ -39,7 +41,7 @@ def manage(db, args):
             "INSERT INTO consent VALUES(?,?,?) ON CONFLICT(recipient) DO UPDATE SET source=excluded.source, at=excluded.at",
             (who, args.source, args.at),
         )
-        return {"recorded": "VisitlyDesk marketing email"}
+        return {"recorded": "Visitly Desk marketing email"}
     return check(db, who, required=True)
 
 
@@ -55,26 +57,9 @@ def check(db, who, required=False):
         return dict(record)
 
 
-def profile(args):
-    fields(args.company, args.address)
-    HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
-    (HOME / "sender.json").write_text(
-        json.dumps(dict(company=args.company, address=args.address)),
-        encoding="utf8",
-    )
-    return {"saved": True}
-
-
 def compose(data, link):
-    path = HOME / "sender.json"
-    if not path.exists():
-        raise ValueError("先配置 profile，提供真实公司名称和地址")
-    cfg = json.loads(path.read_text(encoding="utf8"))
-    # Ignore legacy sender.json reply overrides.
     reply = data["reply_to"]
-    fields(cfg["company"], cfg["address"])
-    reason = "您收到本邮件是因为您已同意接收 VisitlyDesk 产品推广邮件。"
-    company = cfg["company"] + " · " + cfg["address"]
+    reason = f"您收到本邮件是因为您已同意接收 {BRAND} 产品推广邮件。"
     target = "mailto:" + reply + "?subject=Unsubscribe"
     header = "<" + target + ">"
     data["headers"] = {}
@@ -91,12 +76,14 @@ def compose(data, link):
         header = "<" + target + ">, " + header
         data["headers"]["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     data["headers"]["List-Unsubscribe"] = header
-    data["text"] += f"\n\n{reason}\n{company}\n退订：{target}\n也可回复“退订”。"
+    data[
+        "text"
+    ] += f"\n\n{reason}\n{BRAND} · {WEBSITE}\n退订：{target}\n也可回复“退订”。"
     data["html"] += (
         "<hr><p>"
         + html.escape(reason)
         + "<br>"
-        + html.escape(company)
+        + f'<a href="{WEBSITE}">{BRAND}</a>'
         + '</p><p><a href="'
         + html.escape(target, quote=True)
         + '">退订</a>，也可回复“退订”。</p>'

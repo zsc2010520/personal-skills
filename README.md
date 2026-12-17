@@ -27,7 +27,7 @@
 
 | 技能 | 用途 |
 | --- | --- |
-| [visitly-marketing](skills/visitly/visitly-marketing/SKILL.md) | 分析潜客授权、起草邮件、生成离线 HTML 预览、配置本机密钥、管理授权和频率、内部测试、正式发送及回执查询。见[接口文档](skills/visitly/visitly-marketing/references/resend.md) |
+| [visitly-marketing](skills/visitly/visitly-marketing/SKILL.md) | V2.0 首次初始化、官网知识更新、客户研究、中英文邮件、授权管理及投递查询。见[接口文档](skills/visitly/visitly-marketing/references/resend.md) |
 
 ## 安装
 
@@ -43,4 +43,4 @@
 
 发布技能需要用户提供已准备好的 JSON 文案与素材路径，默认保存为草稿。统计技能接受账号主页或账号 CSV 清单。输入与输出路径均可由用户指定。
 
-Visitly 邮件脚本使用 Python 3.9+ 标准库。预览无需密钥。首次发信使用本机密码框配置密钥（需要 tkinter），支持 macOS 和 Windows。复制完整技能目录后，可输入 `$visitly-marketing 用示例生成邮件预览，不发送`。
+Visitly 营销助手需要 Python 3.9+ 和桌面 Tkinter，支持 macOS、Windows。对 Codex 说「安装并初始化 https://github.com/zsc2010520/personal-skills/tree/main/skills/visitly/visitly-marketing 」。安装完成后请继续读取该目录 SKILL.md，执行首次使用流程，生成中文 HTML 预览后停止。已安装可直接说 `$visitly-marketing 初始化`。安装本身不自动执行脚本。

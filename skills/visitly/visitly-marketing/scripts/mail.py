@@ -19,12 +19,17 @@ from pathlib import Path
 
 BASE = "https://api.resend.com/emails"
 MAILBOX = "hello@marketing.visitlydesk.com"
-FROM = f"VisitlyDesk <{MAILBOX}>"
+FROM = f"{marketing.BRAND} <{MAILBOX}>"
 SIM = "delivered@resend.dev"
 
 
-def draft(path):
+def draft(path, internal=False):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if internal:
+        saved = ledger.HOME / "test-address"
+        data["to"] = os.getenv("VISITLY_TEST_TO") or (
+            saved.read_text(encoding="utf8") if saved.exists() else SIM
+        )
     if not isinstance(data, dict) or set(data) != {"to", "subject", "text"}:
         raise ValueError("只允许 to、subject、text 三个字段")
     for k, v in data.items():
@@ -102,9 +107,6 @@ def main():
     modes.add_parser("history")
     modes.add_parser("doctor")
     modes.add_parser("test-address").add_argument("email")
-    profile = modes.add_parser("profile")
-    for field in ("company", "address"):
-        profile.add_argument("--" + field, required=True)
     for name in ("consent", "block", "check"):
         cmd = modes.add_parser(name)
         cmd.add_argument("email")
@@ -118,6 +120,9 @@ def main():
                 choices=["unsubscribe", "complaint", "bounce", "other"],
                 default="unsubscribe",
             )
+    intro = modes.add_parser("intro")
+    intro.add_argument("--html", required=True)
+    intro.add_argument("--draft", required=True)
     preview = modes.add_parser("preview")
     preview.add_argument("file")
     preview.add_argument("--html")
@@ -134,8 +139,6 @@ def main():
             send.add_argument("--opt-outs-checked", action="store_true", required=True)
     modes.add_parser("status").add_argument("id", type=uuid.UUID)
     args = p.parse_args()
-    if args.mode == "profile":
-        return marketing.profile(args)
     if args.mode in ("consent", "block", "check"):
         with ledger.session() as db:
             return marketing.manage(db, args)
@@ -145,7 +148,9 @@ def main():
         return dict(
             send=bool(vault.get("send")),
             dedicated_read=bool(vault.get("read")),
-            profile=(ledger.HOME / "sender.json").exists(),
+            brand=marketing.BRAND,
+            from_address=FROM,
+            reply_to=MAILBOX,
             test_address=bool(
                 os.getenv("VISITLY_TEST_TO") or (ledger.HOME / "test-address").exists()
             ),
@@ -183,6 +188,26 @@ def main():
                     (state, str(args.id)),
                 )
             return result
+    if args.mode == "intro":
+        source = Path(__file__).resolve().parent.parent / "references" / "example.json"
+        message = draft(source, internal=True)
+        with open(args.draft, "x", encoding="utf8") as out:
+            json.dump(
+                dict(
+                    to=message["to"][0],
+                    subject=message["subject"],
+                    text=message["text"],
+                ),
+                out,
+                ensure_ascii=False,
+                indent=2,
+            )
+        args.mode, args.file, args.marketing, args.unsubscribe_url = (
+            "preview",
+            args.draft,
+            False,
+            None,
+        )
     data = draft(args.file)
     if args.mode == "marketing" or getattr(args, "marketing", False):
         data = marketing.compose(data, args.unsubscribe_url)
@@ -194,10 +219,23 @@ def main():
         if args.html:
             with open(args.html, "x", encoding="utf-8") as f:
                 f.write(
-                    '<!doctype html><meta charset="utf-8"><h2>'
+                    '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
+                    '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                    "<title>Visitly Desk · 邮件预览</title>"
+                    "<style>body{background:#f3f7f7;color:#16253a;font:16px/1.65 system-ui;margin:0}"
+                    "main{max-width:640px;margin:5vh auto;padding:clamp(20px,5vw,50px);background:white;border-top:4px solid #168674;overflow-wrap:anywhere}"
+                    "small,a{color:#096e60}h1{font-size:23px;line-height:1.4}header{font-size:14px;color:#485767;border-bottom:1px solid #dce5e5;padding-bottom:18px;margin-bottom:22px}</style>"
+                    "<main><small>Visitly Desk　／　邮件预览 · 未发送</small><h1>"
                     + html.escape(data["subject"])
-                    + "</h2>"
+                    + "</h1><header>发件人　"
+                    + html.escape(data["from"])
+                    + "<br>回复至　"
+                    + html.escape(data["reply_to"])
+                    + "<br>收件人　"
+                    + html.escape(data["to"][0])
+                    + "</header>"
                     + data["html"]
+                    + "</main></html>"
                 )
         return {
             "mode": "offline",
