@@ -13,6 +13,8 @@ import urllib.error
 import mail
 import ledger
 import learn
+import crm
+import ssl
 
 
 class TestSolo(unittest.TestCase):
@@ -151,15 +153,110 @@ class TestSolo(unittest.TestCase):
             state, _ = learn.refresh(now=learn.TTL + 3)
             self.assertEqual(state["en"]["status"], "unchanged")
 
+    def test_legacy_and_ambiguous_responses(self):
+        self.allow()
+        with ledger.session() as db:
+            t = 1735689600
+            for code in (400, 401, 403, 422, 429, 408):
+                db.execute(
+                    "INSERT INTO jobs VALUES(?,?,?,?,?,?,?)",
+                    (
+                        str(code),
+                        "sha",
+                        ledger.address(self.to),
+                        "marketing",
+                        t,
+                        None,
+                        "HTTP " + str(code),
+                    ),
+                )
+            self.assertEqual(ledger.usage(db, t + 60)["day_used"], 1)
+            with self.assertRaisesRegex(ValueError, "7 天"):
+                ledger.reserve(db, "next", "sha", self.to, "marketing", t + 60)
+        p = self.cli("preview", self.file, "--marketing")
+        args = [
+            "marketing",
+            self.file,
+            "--job",
+            p["suggested_job"],
+            "--digest",
+            p["digest"],
+            "--approved",
+            "--opt-outs-checked",
+        ]
+        self.http.side_effect = urllib.error.HTTPError(
+            "mock", 503, "error", {}, io.BytesIO(b"{}")
+        )
+        with self.assertRaisesRegex(ValueError, "503"):
+            self.cli(*args)
+        with patch("time.time", return_value=2100000000):
+            with self.assertRaisesRegex(ValueError, "未知"):
+                self.cli(
+                    *args[:-1],
+                    "--opt-outs-checked",
+                    "--job",
+                    "00000000-0000-4000-8000-000000000042",
+                )
+        self.assertEqual(self.http.call_count, 1)
+
+    def test_image_and_network_probe(self):
+        self.file.write_text(
+            json.dumps(
+                dict(
+                    to=self.to,
+                    subject="Hello",
+                    text="Test",
+                    template="product",
+                    image="overview",
+                )
+            )
+        )
+        html = self.cli("preview", self.file)["message"]["html"]
+        self.assertIn("assets/overview.jpg", html)
+        self.assertIn("assets/ads.mp4", html)
+        self.http.side_effect = urllib.error.HTTPError(
+            "mock", 405, "head", {}, io.BytesIO(b"")
+        )
+        result = self.cli("network")
+        self.assertFalse(result["credentials_tested"])
+        req = self.http.call_args.args[0]
+        self.assertEqual(req.get_method(), "HEAD")
+        self.assertFalse(req.has_header("Authorization"))
+        self.assertEqual(self.cli("usage")["day_used"], 0)
+
+    def test_v2_database(self):
+        import sqlite3
+
+        db = sqlite3.connect(self.root / "jobs.db")
+        db.executescript("""
+        CREATE TABLE jobs(job TEXT PRIMARY KEY,digest TEXT,recipient TEXT,kind TEXT,ts REAL,email_id TEXT,state TEXT DEFAULT 'unknown');
+        CREATE TABLE blocked(recipient TEXT PRIMARY KEY,reason TEXT);
+        """)
+        who = ledger.address(self.to)
+        db.execute("INSERT INTO blocked VALUES(?,?)", (who, "unsubscribe"))
+        db.execute(
+            "INSERT INTO jobs VALUES(?,?,?,?,?,?,?)",
+            ("old", "sha", who, "marketing", 1735689600, "previous", "delivered"),
+        )
+        db.commit()
+        db.close()
+        self.assertEqual(
+            self.cli("history", "--email", self.to)[0]["email_id"], "previous"
+        )
+        self.assertEqual(self.crm("today")["blocked"], 1)
+        with self.assertRaisesRegex(ValueError, "禁发"):
+            self.allow()
+
     def test_limits(self):
         self.allow()
         with ledger.session() as db:
             t = 1735689600
 
             def put(i, delta):
-                return ledger.reserve(
+                ledger.reserve(
                     db, str(i), "sha", self.to.upper(), "marketing", t + delta
                 )
+                db.execute("UPDATE jobs SET state='accepted' WHERE job=?", (str(i),))
 
             put(1, 0)
             with self.assertRaisesRegex(ValueError, "冷却"):
@@ -217,6 +314,125 @@ class TestSolo(unittest.TestCase):
             self.cli(*args)
         self.assertEqual(self.http.call_count, 1)
 
+    def crm(self, *args):
+        with patch.object(sys, "argv", ["crm", *map(str, args)]):
+            return crm.main()
+
+    def test_rejected_marketing_retry(self):
+        self.allow()
+        p = self.cli("preview", self.file, "--marketing")
+        args = [
+            "marketing",
+            self.file,
+            "--job",
+            p["suggested_job"],
+            "--digest",
+            p["digest"],
+            "--approved",
+            "--opt-outs-checked",
+        ]
+        self.http.side_effect = urllib.error.HTTPError(
+            "mock",
+            429,
+            "limited",
+            {"Retry-After": "60"},
+            io.BytesIO(b'{"name":"rate_limit_exceeded"}'),
+        )
+        with patch("time.time", return_value=2000000000):
+            with self.assertRaisesRegex(ValueError, "429"):
+                self.cli(*args)
+            self.assertEqual(self.cli("usage")["day_used"], 0)
+            with self.assertRaisesRegex(ValueError, "冷却"):
+                self.cli(*args)
+        with patch("time.time", return_value=2000000061):
+            self.http.side_effect = lambda *a, **k: io.BytesIO(b'{"id":"ok"}')
+            self.assertEqual(self.cli(*args)["id"], "ok")
+            self.assertTrue(self.cli(*args)["cached"])
+            self.assertEqual(self.cli("usage")["day_used"], 1)
+            self.assertEqual(self.http.call_count, 2)
+
+    def test_tls_failure(self):
+        self.cli("test-address", self.to)
+        p = self.cli("preview", self.file)
+        self.http.side_effect = urllib.error.URLError(
+            ssl.SSLCertVerificationError("mock")
+        )
+        with self.assertRaises(urllib.error.URLError):
+            self.cli(
+                "test", self.file, "--job", p["suggested_job"], "--digest", p["digest"]
+            )
+        self.assertEqual(self.cli("usage")["day_used"], 0)
+
+    def test_import_and_reply(self):
+        path = self.root / "list.csv"
+        path.write_text(
+            "company,email,consent\nCompany,member@example.org,true\nCompany,MEMBER@example.org,true\nBad,invalid,true\n",
+            encoding="utf8",
+        )
+        self.assertEqual(self.crm("import", path)["new"], 1)
+        self.assertFalse(self.crm("find", "Company"))
+        self.assertEqual(self.crm("import", path, "--apply")["duplicates"], 1)
+        self.assertEqual(self.crm("import", path, "--apply")["existing"], 1)
+        with self.assertRaisesRegex(ValueError, "授权"):
+            self.cli("check", self.to)
+        self.allow()
+        args = ["event", self.to, "demo", "--ref", "gmail:1"]
+        self.crm(*args)
+        self.assertTrue(self.crm(*args)["duplicate"])
+        self.assertEqual(len(self.crm("today")["todo"]), 1)
+        with ledger.session() as db:
+            with self.assertRaisesRegex(ValueError, "暂停"):
+                ledger.reserve(db, "new", "x", self.to, "marketing", 2000000000)
+        self.crm("event", self.to, "unsubscribe", "--ref", "gmail:2")
+        self.assertFalse(self.crm("today")["todo"])
+        with self.assertRaisesRegex(ValueError, "禁发"):
+            self.cli("check", self.to)
+        with self.assertRaisesRegex(ValueError, "禁发"):
+            self.crm("event", self.to, "resume", "--ref", "a")
+
+    def test_templates_and_campaign(self):
+        self.crm("campaign", "VD1", "Reception")
+        self.allow()
+        for lang in ("zh", "en"):
+            for layout in ("personal", "product", "scenario", "followup"):
+                self.file.write_text(
+                    json.dumps(
+                        dict(
+                            to=self.to,
+                            subject="Visitor",
+                            text="<script>",
+                            language=lang,
+                            template=layout,
+                            campaign="VD1",
+                        )
+                    ),
+                    encoding="utf8",
+                )
+                p = self.cli("preview", self.file, "--marketing")
+                m = p["message"]
+                self.assertNotIn("<script>", m["html"])
+                for part in ("text", "html"):
+                    self.assertEqual("退订" in m[part], lang == "zh")
+                    self.assertEqual("You opted in" in m[part], lang == "en")
+        self.cli(
+            "marketing",
+            self.file,
+            "--job",
+            p["suggested_job"],
+            "--digest",
+            p["digest"],
+            "--approved",
+            "--opt-outs-checked",
+        )
+        self.crm("event", self.to, "price", "--ref", "m1", "--job", p["suggested_job"])
+        report = self.crm("report", "--campaign", "VD1")
+        self.assertEqual(report["accepted"], 1)
+        self.assertEqual(report["feedback"], [dict(kind="price", contacts=1)])
+        self.assertEqual(
+            self.cli("history", "--email", self.to)[0]["subject"], "Visitor"
+        )
+        self.assertEqual(len(self.crm("timeline", self.to)), 2)
+
     def test_timeout(self):
         self.cli("test-address", self.to)
         p = self.cli("preview", self.file)
@@ -227,6 +443,14 @@ class TestSolo(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "已有任务"):
             self.cli(*args)
         self.assertEqual(self.cli("usage")["uncertain"], 1)
+        self.crm(
+            "resolve",
+            p["suggested_job"],
+            "--rejected",
+            "--evidence",
+            "mock provider log",
+        )
+        self.assertEqual(self.cli("usage")["day_used"], 0)
         self.assertEqual(self.http.call_count, 1)
 
     def test_setup_and_cancel(self):

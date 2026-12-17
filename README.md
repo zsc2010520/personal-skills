@@ -27,7 +27,7 @@
 
 | 技能 | 用途 |
 | --- | --- |
-| [visitly-marketing](skills/visitly/visitly-marketing/SKILL.md) | V2.0 首次初始化、官网知识更新、客户研究、中英文邮件、授权管理及投递查询。见[接口文档](skills/visitly/visitly-marketing/references/resend.md) |
+| [visitly-marketing](skills/visitly/visitly-marketing/SKILL.md) | V3.0 初始化、官网研究、本地客户库、Gmail 回信整理、双语邮件、活动报告和今日清单。见[接口文档](skills/visitly/visitly-marketing/references/resend.md) |
 
 ## 安装
 

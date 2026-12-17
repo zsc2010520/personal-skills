@@ -59,7 +59,14 @@ def check(db, who, required=False):
 
 def compose(data, link):
     reply = data["reply_to"]
-    reason = f"您收到本邮件是因为您已同意接收 {BRAND} 产品推广邮件。"
+    en = 'lang="en"' in data["html"]
+    reason = (
+        f"You opted in to receive product updates from {BRAND}."
+        if en
+        else f"您收到本邮件是因为您已同意接收 {BRAND} 产品推广邮件。"
+    )
+    label = "Unsubscribe" if en else "退订"
+    hint = "You can also reply with “Unsubscribe”." if en else "也可回复“退订”。"
     target = "mailto:" + reply + "?subject=Unsubscribe"
     header = "<" + target + ">"
     data["headers"] = {}
@@ -76,9 +83,7 @@ def compose(data, link):
         header = "<" + target + ">, " + header
         data["headers"]["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     data["headers"]["List-Unsubscribe"] = header
-    data[
-        "text"
-    ] += f"\n\n{reason}\n{BRAND} · {WEBSITE}\n退订：{target}\n也可回复“退订”。"
+    data["text"] += f"\n\n{reason}\n{BRAND} · {WEBSITE}\n{label}: {target}\n{hint}"
     data["html"] += (
         "<hr><p>"
         + html.escape(reason)
@@ -86,6 +91,6 @@ def compose(data, link):
         + f'<a href="{WEBSITE}">{BRAND}</a>'
         + '</p><p><a href="'
         + html.escape(target, quote=True)
-        + '">退订</a>，也可回复“退订”。</p>'
+        + f'">{label}</a> · {hint}</p>'
     )
     return data

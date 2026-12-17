@@ -4,6 +4,8 @@
 
 ## 1. 五分钟上手
 
+V3 的 network 命令发送无凭据 HEAD 请求探测 HTTPS。macOS 加载系统 CA 文件并保留系统默认信任及主机名校验。若仍报证书错误，检查 Python 证书安装和网络代理。不要关闭证书校验。明确未接受的任务在原故障解决、冷却结束和用户授权后，可用未改动的原始内容及原 job 再次调用。不会自动重试。
+
 首次对 Codex 说“安装并初始化 https://github.com/zsc2010520/personal-skills/tree/main/skills/visitly/visitly-marketing ”。已安装则说 `$visitly-marketing 初始化`。初始化以中文 HTML 预览结束，后续可直接说：
 
 - `$visitly-marketing 分析附件，按企业去重，区分业务相关性和邮件授权。只给统计和三封样稿。`
@@ -17,7 +19,7 @@
 python3 scripts/mail.py preview references/example.json --html preview.html
 ```
 
-输入仅接受三个非空字符串。to 是单个地址，subject 是单行标题，text 是纯文本正文，换行用 JSON 的 \n。脚本转义 HTML 并生成双版本正文。输出 message 是最终待发请求，digest 为其 SHA-256，suggested_job 是新任务 UUID。预览不联网、不读密钥。
+必填三个非空字符串，另支持 language、template、campaign、image，见[模板](templates.md)。to 是单个地址，subject 是单行标题，text 是纯文本正文，换行用 JSON 的 \n。脚本转义 HTML 并生成双版本正文。输出 message 是最终待发请求，digest 为其 SHA-256，suggested_job 是新任务 UUID。预览不联网、不读密钥。
 
 ### 单人版配置
 
@@ -58,9 +60,9 @@ Visitly Desk 是个人开发的产品。无需配置公司名称或邮寄地址�
 | 预览完整页脚 | `preview DRAFT.json --marketing --html NEW.html` |
 | 确认内容并核对退订后发出 | `marketing DRAFT.json --digest DIGEST --job UUID --approved --opt-outs-checked` |
 
-单封使用 mailto 退订和回复退订，必须有人收件并执行 block。若适用规则要求一键退订或开展批量营销，预览和发送都需追加 `--unsubscribe-url URL`，使用真实的收件人专属 HTTPS 链接。脚本只检查格式并生成头部，不托管端点，不能证明链接有效。授权来源、收件人意愿、人工审批和外部退订状态由操作员负责核实。授权和禁发按邮箱摘要保存，禁发优先，重复导入授权无法解除禁发。
+单封使用 mailto 退订和回复退订，必须有人收件并执行 block。若适用规则要求一键退订，预览和发送都需追加 `--unsubscribe-url URL`，使用真实的收件人专属 HTTPS 链接。脚本只检查格式并生成头部，不托管端点，不能证明链接有效。授权来源、收件人意愿、人工审批和外部退订状态由操作员负责核实。授权与禁发的匹配键是邮箱摘要，禁发优先，重复导入授权无法解除禁发。
 
-本地 ~/.visitly-marketing/ 下的 jobs.db 保存任务、邮箱摘要、授权来源和禁发状态，serial.db 用于串行锁，test-address 保存内部测试地址。旧 sender.json 不再读取。请使用固定系统账号，保护本机文件，换电脑时先迁移并核对发送及退订历史。不要把数据目录提交到仓库。使用 `python3 -B scripts/test_offline.py` 可运行隔离测试，不发送邮件。
+本地 ~/.visitly-marketing/ 下的 jobs.db 保存任务、邮件原文、导入的邮箱与企业、反馈摘要、授权来源和禁发状态，serial.db 用于串行锁，test-address 保存内部测试地址。旧 sender.json 不再读取。请使用固定系统账号，保护本机文件，换电脑时先迁移并核对发送及退订历史。不要把数据目录提交到仓库。使用 `python3 -B scripts/test_offline.py` 可运行隔离测试，不发送邮件。
 
 ## 2. HTTP 接口
 
@@ -124,7 +126,7 @@ POST /emails/batch 接受最多 100 个独立邮件对象组成的数组，不�
 | Marketing | 1,000 联系人、3 个分群、Broadcasts 次数不限。仍须遵守许可和信誉要求 |
 | 信誉 | 退信率低于 4%，垃圾邮件投诉率低于 0.08%。小批量出现投诉就暂停检查 |
 
-单人版强制单并发、API 间隔至少 1 秒、发信间隔 30 秒、每天 80 封、每月 2,800 封。UTC 自然日与自然月。测试和正式共用额度。正式营销同一邮箱至少间隔 7 天，UTC 自然月最多 3 封。先写任务再请求，失败和未知也保守占额。只有本机通过此脚本的任务计入，其他设备、curl、后台及入站用量不会同步。信誉指标由操作员查 Metrics，脚本不自动判断全账号退信率和投诉率。
+单人版强制单并发、API 间隔至少 1 秒、发信间隔 30 秒、每天 80 封、每月 2,800 封。UTC 自然日与自然月。测试和正式共用额度。正式营销同一邮箱至少间隔 7 天，UTC 自然月最多 3 封。预留后请求。明确 HTTP 400、401、403、404、405、413、415、422、429 拒绝及本机证书校验失败可释放额度。其他未知结果仍占额，按[核对流程](daily.md)处理。只有本机通过此脚本的任务计入，其他设备、curl、后台及入站用量不会同步。信誉指标由操作员查 Metrics，脚本不自动判断全账号退信率和投诉率。
 
 ## 4. 幂等和故障
 

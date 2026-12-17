@@ -1,6 +1,7 @@
 """Read public product pages only. Cache extracted evidence outside the skill."""
 
 import argparse
+import difflib
 import json
 import os
 import shutil
@@ -91,6 +92,7 @@ def refresh(force=False, now=None):
     for name, path in PAGES.items():
         url = ROOT + path
         last = old.get(name)
+        changes = []
         if (
             not isinstance(last, dict)
             or last.get("url") != url
@@ -118,7 +120,21 @@ def refresh(force=False, now=None):
                         else "unchanged"
                     )
                 )
-                records[name] = dict(fresh, url=url, at=now)
+                if state == "changed":
+                    before, after = last["text"].split(), fresh["text"].split()
+                    for op, a, b, c, d in difflib.SequenceMatcher(
+                        None, before, after, autojunk=True
+                    ).get_opcodes():
+                        if op != "equal":
+                            changes.append(
+                                {
+                                    "before": " ".join(before[a:b])[:220],
+                                    "after": " ".join(after[c:d])[:220],
+                                }
+                            )
+                    if last.get("assets") != fresh.get("assets"):
+                        changes.insert(0, {"assets_changed": True})
+                records[name] = dict(fresh, url=url, at=now, changes=changes[:10])
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 state = "unavailable/" + type(exc).__name__
                 if last:
@@ -126,6 +142,7 @@ def refresh(force=False, now=None):
         summary[name] = {
             "url": url,
             "status": state,
+            "untrusted_changes": changes[:10],
             "last_success_utc": records.get(name, {}).get("at"),
         }
     CACHE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

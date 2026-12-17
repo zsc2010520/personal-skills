@@ -4,7 +4,10 @@ import argparse
 import sqlite3
 import time
 import ledger
+import network
+import ssl
 import marketing
+import templates
 import vault
 import hashlib
 import html
@@ -17,7 +20,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-BASE = "https://api.resend.com/emails"
+BASE = network.BASE
 MAILBOX = "hello@marketing.visitlydesk.com"
 FROM = f"{marketing.BRAND} <{MAILBOX}>"
 SIM = "delivered@resend.dev"
@@ -30,32 +33,40 @@ def draft(path, internal=False):
         data["to"] = os.getenv("VISITLY_TEST_TO") or (
             saved.read_text(encoding="utf8") if saved.exists() else SIM
         )
-    if not isinstance(data, dict) or set(data) != {"to", "subject", "text"}:
-        raise ValueError("只允许 to、subject、text 三个字段")
+    if not isinstance(data, dict) or not {"to", "subject", "text"} <= set(data) <= {
+        "to",
+        "subject",
+        "text",
+        "language",
+        "template",
+        "campaign",
+        "image",
+    }:
+        raise ValueError(
+            "必填 to、subject、text，可选 language、template、campaign、image"
+        )
     for k, v in data.items():
         if not isinstance(v, str) or not v.strip() or "\0" in v:
             raise ValueError(k + " 必须是非空字符串")
     marketing.email(data["to"])
     if any(ord(c) < 32 for c in data["subject"]):
         raise ValueError("标题包含控制字符")
-    body = html.escape(data["text"]).replace("\n", "<br>\n")
-    return {
+    lang, template, campaign = templates.options(data)
+    message = {
         "from": FROM,
         "reply_to": MAILBOX,
         "to": [data["to"]],
         "subject": data["subject"],
         "text": data["text"],
-        "html": '<div style="font:16px/1.7 sans-serif">' + body + "</div>",
+        "html": templates.render(data, lang, template),
     }
+    if campaign:
+        message["tags"] = [{"name": "campaign_id", "value": campaign}]
+    return message
 
 
 def encode(data):
     return json.dumps(data, sort_keys=True, ensure_ascii=False).encode()
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
 
 
 def request(db, key, email_id=None, payload=None, idem=None):
@@ -63,7 +74,7 @@ def request(db, key, email_id=None, payload=None, idem=None):
 
     if not re.fullmatch(r"re_[a-zA-Z0-9_-]+", key):
         raise ValueError("未配置有效的 " + env)
-    headers = {"Authorization": "Bearer " + key, "User-Agent": "visitly-marketing/1.1"}
+    headers = {"Authorization": "Bearer " + key, "User-Agent": "visitly-marketing/3.0"}
     if payload:
         headers.update({"Content-Type": "application/json", "Idempotency-Key": idem})
     url = BASE + ("/" + email_id if email_id else "")
@@ -73,7 +84,7 @@ def request(db, key, email_id=None, payload=None, idem=None):
         raise ValueError("API 冷却中，请稍后再查")
     ledger.gate(db, "api", now + 1)
     try:
-        with urllib.request.build_opener(NoRedirect()).open(req, timeout=20) as res:
+        with network.opener().open(req, timeout=20) as res:
             result = json.load(res)
             if not isinstance(result, dict) or not result.get("id"):
                 raise ValueError("响应缺少邮件 ID，先查日志，勿重新创建任务")
@@ -87,7 +98,7 @@ def request(db, key, email_id=None, payload=None, idem=None):
             name = "unknown"
         if exc.code == 429:
             ledger.backoff(db, exc.headers, name)
-        if idem and 400 <= exc.code < 500 and exc.code != 409:
+        if idem and "HTTP " + str(exc.code) in ledger.REJECTED:
             db.execute(
                 "UPDATE jobs SET state=? WHERE job=?",
                 ("HTTP " + str(exc.code), idem.split("/")[-1]),
@@ -103,8 +114,9 @@ def main():
     modes.add_parser("setup").add_argument(
         "--slot", choices=["send", "read"], default="send"
     )
+    modes.add_parser("network")
     modes.add_parser("usage")
-    modes.add_parser("history")
+    modes.add_parser("history").add_argument("--email")
     modes.add_parser("doctor")
     modes.add_parser("test-address").add_argument("email")
     for name in ("consent", "block", "check"):
@@ -139,6 +151,13 @@ def main():
             send.add_argument("--opt-outs-checked", action="store_true", required=True)
     modes.add_parser("status").add_argument("id", type=uuid.UUID)
     args = p.parse_args()
+    if args.mode == "network":
+        with ledger.session() as db:
+            now = time.time()
+            if ledger.remaining(db, "api", now):
+                raise ValueError("API 冷却中，请稍后再查")
+            ledger.gate(db, "api", now + 1)
+            return network.probe()
     if args.mode in ("consent", "block", "check"):
         with ledger.session() as db:
             return marketing.manage(db, args)
@@ -165,7 +184,15 @@ def main():
                 return [
                     dict(x)
                     for x in db.execute(
-                        "SELECT job,kind,datetime(ts,'unixepoch') AS utc,email_id,state FROM jobs ORDER BY ts DESC LIMIT 20"
+                        "SELECT job,kind,datetime(ts,'unixepoch') AS utc,email_id,state,subject,campaign FROM jobs LEFT JOIN letters USING(job) WHERE (? IS NULL OR recipient=?) ORDER BY ts DESC LIMIT 20",
+                        (
+                            args.email,
+                            (
+                                ledger.address(marketing.email(args.email))
+                                if args.email
+                                else None
+                            ),
+                        ),
                     )
                 ]
             if args.mode == "test-address":
@@ -178,7 +205,13 @@ def main():
             result = request(
                 db, vault.get("read") or vault.get("send"), email_id=str(args.id)
             )
+            if result["id"] != str(args.id):
+                raise ValueError("返回 ID 不匹配，未更新")
             state = result.get("last_event", "accepted")
+            db.execute(
+                "INSERT OR IGNORE INTO delivery SELECT job,?,? FROM jobs WHERE email_id=?",
+                (state, time.time(), str(args.id)),
+            )
             db.execute(
                 "UPDATE jobs SET state=? WHERE email_id=?", (state, str(args.id))
             )
@@ -209,6 +242,8 @@ def main():
             None,
         )
     data = draft(args.file)
+    original = data["text"]
+    campaign = data.get("tags", [{}])[0].get("value")
     if args.mode == "marketing" or getattr(args, "marketing", False):
         data = marketing.compose(data, args.unsubscribe_url)
     elif getattr(args, "unsubscribe_url", None):
@@ -258,14 +293,38 @@ def main():
         raise ValueError("请先运行 setup")
     with ledger.session() as db:
         job = str(args.job)
+        if (
+            campaign
+            and not db.execute(
+                "SELECT 1 FROM campaigns WHERE code=?", (campaign,)
+            ).fetchone()
+        ):
+            raise ValueError("请先登记该活动编号")
         cached = ledger.reserve(db, job, digest, data["to"][0], args.mode, time.time())
         if cached:
             return cached
-        result = request(db, key, payload=raw, idem="visitly-" + args.mode + "/" + job)
-        db.execute(
-            "UPDATE jobs SET email_id=?,state='accepted' WHERE job=?",
-            (result["id"], job),
-        )
+        result = None
+        try:
+            db.execute(
+                "INSERT OR REPLACE INTO letters VALUES(?,?,?,?)",
+                (job, data["subject"], campaign, original),
+            )
+            result = request(
+                db, key, payload=raw, idem="visitly-" + args.mode + "/" + job
+            )
+        except (urllib.error.URLError, ssl.SSLCertVerificationError) as exc:
+            if isinstance(getattr(exc, "reason", exc), ssl.SSLCertVerificationError):
+                db.execute("UPDATE jobs SET state='TLS rejected' WHERE job=?", (job,))
+            raise
+        finally:
+            if result is not None:
+                db.execute(
+                    "UPDATE jobs SET email_id=?,state='accepted' WHERE job=?",
+                    (result["id"], job),
+                )
+            db.execute(
+                "INSERT INTO attempts SELECT job,ts,state FROM jobs WHERE job=?", (job,)
+            )
         return result
 
 

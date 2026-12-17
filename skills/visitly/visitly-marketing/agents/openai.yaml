@@ -1,4 +1,4 @@
 interface:
   display_name: "Visitly Desk 营销助手"
-  short_description: "首次初始化、学习 Visitly Desk 官网、研究潜客、预览邮件并管理授权与回执"
-  default_prompt: "请用 $visitly-marketing 初始化，已有配置就复用，只生成预览，不发送。"
+  short_description: "准备每日清单、研究客户、整理回信、预览中英文邮件并跟踪活动"
+  default_prompt: "请用 $visitly-marketing 开始今天的工作，先给我本地清单，不发邮件。"
