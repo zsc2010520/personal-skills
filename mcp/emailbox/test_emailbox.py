@@ -1,5 +1,4 @@
-import json
-import subprocess
+from windows.handshake import tools_for
 import sys
 import unittest
 from unittest.mock import patch
@@ -84,20 +83,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(c.uid.call_count, 3)
 
     def test_stdio_and_eof(self):
-        requests = [
-            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18",
-             "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}},
-            {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list"}]
-        data = "".join(json.dumps(dict(r, jsonrpc="2.0")) + "\n" for r in requests)
         for enabled in [True, False]:
             code = f"import emailbox as m; m.account=lambda: ('a','b',{enabled},{enabled}); m.serve()"
-            p = subprocess.run([sys.executable, "-c", code], input=data, capture_output=True,
-                               text=True, timeout=15, check=True)
-            tools = json.loads(p.stdout.splitlines()[-1])["result"]["tools"]
+            tools = tools_for([sys.executable, "-c", code])
             expected = {"read_email", "list_emails"}
             if enabled:
                 expected.update({"prepare_send", "prepare_delete", "confirm_action"})
-            self.assertEqual({t["name"] for t in tools}, expected)
+            self.assertEqual(tools, expected)
 
 
 if __name__ == "__main__":

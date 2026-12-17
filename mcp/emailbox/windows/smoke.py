@@ -1,7 +1,6 @@
 """Exercise the installed Windows runtime on an ephemeral runner only."""
-import json
+import runpy
 import os
-import subprocess
 import sys
 import tkinter
 import tomllib
@@ -23,15 +22,7 @@ with patch.object(emailbox, "inbox"), patch.object(emailbox, "smtp"):
     settings.bind("test@example.org", "FAKE", True, True)
 assert emailbox.account() == ["test@example.org", "FAKE", True, True]
 config = tomllib.loads(settings.CONFIG.read_text(encoding="utf-8"))["mcp_servers"]["emailbox"]
-requests = [
-    {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18",
-     "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}},
-    {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list"}]
-data = "".join(json.dumps(dict(r, jsonrpc="2.0")) + "\n" for r in requests)
-p = subprocess.run([config["command"], *config["args"]], input=data, capture_output=True,
-                   text=True, encoding="utf-8", timeout=45)
-assert p.returncode == 0, p.stderr
-tools = json.loads(p.stdout.splitlines()[-1])["result"]["tools"]
-assert {t["name"] for t in tools} == {
+tools_for = runpy.run_path(str(Path(__file__).with_name("handshake.py")))["tools_for"]
+assert tools_for([config["command"], *config["args"]]) == {
     "read_email", "list_emails", "prepare_send", "prepare_delete", "confirm_action"}
 print("GUI, credential roundtrip, config, MCP handshake and EOF passed")
